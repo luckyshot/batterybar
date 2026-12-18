@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="128" height="128" align="right" alt="BatteryBar app icon">
+
 # BatteryBar
 
 **The battery details macOS doesn't show you, in a tiny native menu bar icon.**
