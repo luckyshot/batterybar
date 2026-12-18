@@ -5,23 +5,6 @@ import ServiceManagement
 
 // MARK: - Battery reading
 
-struct BatteryState {
-    var percent: Int = 0
-    var plugged = false
-    var charging = false
-    var full = false
-    var watts: Double = 0          // power into (charging) or out of (discharging) the battery
-    var minutes: Int?              // to the charge limit while charging, to empty on battery; nil = calculating
-    var amps: Int = 0              // mA, negative when discharging
-    var rawCurrent: Int?           // mAh
-    var rawMax: Int?               // mAh
-    var lowPower = false
-    var cycles: Int?
-    var healthPercent: Int?
-    var adapterWatts: Int?
-    var temperatureC: Double?
-}
-
 enum Battery {
     static func read() -> BatteryState? {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
@@ -32,64 +15,41 @@ enum Battery {
         guard IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
               let d = props?.takeRetainedValue() as? [String: Any] else { return nil }
 
-        // Newer macOS keeps some keys (raw capacities, design capacity) only inside "BatteryData"
-        let nested = d["BatteryData"] as? [String: Any] ?? [:]
-        func int(_ key: String) -> Int? {
-            ((d[key] ?? nested[key]) as? NSNumber).map { Int(truncatingIfNeeded: $0.int64Value) }
-        }
-        func bool(_ key: String) -> Bool { (d[key] as? NSNumber)?.boolValue ?? false }
+        var state = BatteryState.decode(d)
+        state?.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        return state
+    }
 
-        var s = BatteryState()
-        s.percent = max(0, min(100, int("CurrentCapacity") ?? 0))
-        s.plugged = bool("ExternalConnected")
-        s.charging = bool("IsCharging")
-        s.full = bool("FullyCharged")
-        s.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        s.cycles = int("CycleCount")
-        if let t = int("Temperature") { s.temperatureC = Double(t) / 100 }
-
-        let amps = int("InstantAmperage") ?? int("Amperage") ?? 0   // mA, negative when discharging
-        let volts = int("Voltage") ?? 0                              // mV
-        s.watts = abs(Double(amps) * Double(volts)) / 1_000_000
-
-        let rawCurrent = int("AppleRawCurrentCapacity")   // mAh
-        let rawMax = int("AppleRawMaxCapacity")           // mAh
-        s.amps = amps
-        s.rawCurrent = rawCurrent
-        s.rawMax = rawMax
-        if let rawMax, let design = int("DesignCapacity"), design > 0 {
-            s.healthPercent = Int((Double(rawMax) / Double(design) * 100).rounded())
-        }
-
-        let invalid = 65535
-        if s.charging {
-            if let t = int("AvgTimeToFull"), t > 0, t < invalid {
-                s.minutes = t
-            } else if let cur = rawCurrent, let mx = rawMax, amps > 0 {
-                s.minutes = Int(Double(mx - cur) / Double(amps) * 60)
-            }
-        } else if !s.plugged {
-            if let t = int("AvgTimeToEmpty"), t > 0, t < invalid {
-                s.minutes = t
-            } else if let t = int("TimeRemaining"), t > 0, t < invalid {
-                s.minutes = t
-            } else if let cur = rawCurrent, amps < 0 {
-                s.minutes = Int(Double(cur) / Double(-amps) * 60)
-            }
-        }
-
-        if let details = IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any],
-           let w = details[kIOPSPowerAdapterWattsKey] as? Int {
-            s.adapterWatts = w
-        }
-        return s
+    static func adapterWatts() -> Int? {
+        let details = IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any]
+        return details?[kIOPSPowerAdapterWattsKey] as? Int
     }
 }
 
 // MARK: - Menu bar drawing
 
 final class BarView: NSView {
-    var state: BatteryState? { didSet { needsDisplay = true } }
+    // Ignore changes to menu-only details and sub-watt fluctuations.
+    private struct Icon: Equatable {
+        let percent: Int
+        let limit: Int
+        let full: Bool
+        let lowPower: Bool
+        let watts: Int?
+        let time: String
+    }
+    private var icon: Icon?
+
+    func update(_ state: BatteryState?) {
+        let next = state.map { s in
+            Icon(percent: s.percent, limit: s.limit, full: s.atLimit || s.percent == 100,
+                 lowPower: s.lowPower, watts: s.charging ? Int(s.watts.rounded()) : nil,
+                 time: s.plugged && !s.charging ? (s.atLimit ? "Full" : "On hold") : s.minutes.map(Self.fmt) ?? "–:––")
+        }
+        guard next != icon else { return }
+        icon = next
+        needsDisplay = true
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }   // let the status button get clicks
 
@@ -111,13 +71,12 @@ final class BarView: NSView {
         NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
 
         // Battery tip on the right
-        NSColor(white: dark ? 1 : 0, alpha: dark ? 0.10 : 0.06).setFill()   // same as the empty track
         let cap = NSBezierPath()
         cap.appendRoundedRect(NSRect(x: rect.maxX + capGap, y: rect.midY - 3.5, width: capW, height: 7),
                               xRadius: capW / 2, yRadius: capW / 2)
         cap.fill()
 
-        guard let s = state else {
+        guard let s = icon else {
             draw("–", at: NSPoint(x: rect.minX + 6, y: rect.midY - 6), font: .systemFont(ofSize: 10.5, weight: .semibold), color: text)
             return
         }
@@ -133,12 +92,10 @@ final class BarView: NSView {
         NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip()
         fillColor.setFill()
         // Reaching the charge limit counts as full while plugged in: body and tip draw completely filled
-        let looksFull = s.percent >= 100 || (s.plugged && !s.charging && s.percent >= AppDelegate.chargeLimit)
-        // The bar is scaled to the charge limit: with an 80% limit, 80% fills it completely
-        let level = looksFull ? 1 : min(1, CGFloat(s.percent) / CGFloat(AppDelegate.chargeLimit))
+        let level = s.full ? 1 : min(1, CGFloat(s.percent) / CGFloat(s.limit))
         NSRect(x: rect.minX, y: rect.minY, width: rect.width * level, height: rect.height).fill()
         NSGraphicsContext.restoreGraphicsState()
-        if looksFull { cap.fill() }   // the tip fills too (same layered colour as the body)
+        if s.full { fillColor.setFill(); cap.fill() }   // the tip fills too (same layered colour as the body)
 
         // Two lines centred as a block on their cap heights (not line boxes, which carry extra padding)
         let topFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
@@ -155,7 +112,7 @@ final class BarView: NSView {
         // Line 1: percentage + bolt + leaf
         let left = rect.minX + 5
         var x = left + draw("\(s.percent)%", at: NSPoint(x: left, y: topY), font: topFont, color: text) + 1.5
-        if s.charging {
+        if s.watts != nil {
             x += symbol("bolt.fill", centeredAt: NSPoint(x: x, y: iconMid), size: 8, color: text) + 1
         }
         if s.lowPower {
@@ -163,17 +120,9 @@ final class BarView: NSView {
         }
 
         // Line 2: time left-aligned, wattage right-aligned while charging
-        let time: String
-        if s.charging {
-            time = s.minutes.map(Self.fmt) ?? "–:––"
-        } else if s.plugged {
-            time = (s.full || s.percent >= AppDelegate.chargeLimit) ? "Full" : "On hold"   // at the limit counts as full
-        } else {
-            time = s.minutes.map(Self.fmt) ?? "–:––"
-        }
-        draw(time, at: NSPoint(x: left, y: botY), font: botFont, color: text)
-        if s.charging {
-            let w = "\(Int(s.watts.rounded())) W"
+        draw(s.time, at: NSPoint(x: left, y: botY), font: botFont, color: text)
+        if let watts = s.watts {
+            let w = "\(watts) W"
             let width = (w as NSString).size(withAttributes: [.font: botFont]).width
             draw(w, at: NSPoint(x: rect.maxX - 5 - width, y: botY), font: botFont, color: text)
         }
@@ -205,10 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: 67)
     private let view = BarView()
     private var timer: Timer?
-    private var smoothedWatts: Double?
-    private var smoothedAmps: Double?
-
-    private var holdReads = 0
+    private var monitor = BatteryMonitor(detectedLimit: AppDelegate.detectedLimit)
 
     /// Limit chosen in the menu: 0 = Auto (learned from where charging stops), otherwise 80...100.
     static var limitSetting: Int {
@@ -220,31 +166,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         get { UserDefaults.standard.integer(forKey: "detectedLimit") }
         set { UserDefaults.standard.set(newValue, forKey: "detectedLimit") }
     }
-    /// macOS doesn't expose the limit set by its own settings or tools like AlDente, so it's chosen or learned.
-    static var chargeLimit: Int {
-        let v = limitSetting != 0 ? limitSetting : detectedLimit
-        return (50...100).contains(v) ? v : 100
-    }
-
-    /// Learn the limit: holding at the same level for 2+ reads (~20 s) means charging was stopped there.
-    private func learnLimit(_ s: BatteryState) {
-        if s.plugged && !s.charging && !s.full && (50...99).contains(s.percent) {
-            holdReads += 1
-            if holdReads >= 2 && Self.detectedLimit != s.percent { Self.detectedLimit = s.percent }
-        } else {
-            holdReads = 0
-            // Charging past the learned level means the limit was raised or removed
-            if s.charging && Self.detectedLimit > 0 && s.percent > Self.detectedLimit { Self.detectedLimit = 0 }
-        }
-    }
-
-    /// Below ~80% Li-ion charges at near-constant current, so a linear estimate is accurate up to the usual limits.
-    static func minutesToLimit(_ s: BatteryState, amps: Double) -> Int? {
-        guard let mx = s.rawMax, amps > 50 else { return nil }
-        let need = Double(chargeLimit - s.percent) / 100 * Double(mx)
-        return need <= 0 ? 0 : Int((need / amps * 60).rounded())
-    }
-    private var state: BatteryState?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let button = item.button else { return }
@@ -264,10 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ctx = Unmanaged.passUnretained(self).toOpaque()
         if let src = IOPSNotificationCreateRunLoopSource({ ctx in
             guard let ctx else { return }
-            let me = Unmanaged<AppDelegate>.fromOpaque(ctx).takeUnretainedValue()
-            me.smoothedWatts = nil
-            me.smoothedAmps = nil
-            me.refresh()
+            Unmanaged<AppDelegate>.fromOpaque(ctx).takeUnretainedValue().refresh()
         }, ctx)?.takeRetainedValue() {
             CFRunLoopAddSource(CFRunLoopGetMain(), src, .defaultMode)
         }
@@ -276,52 +194,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func refresh() {
-        guard var s = Battery.read() else { view.state = nil; return }
-        // Smooth the jumpy instantaneous wattage a little
-        smoothedWatts = smoothedWatts.map { $0 * 0.6 + s.watts * 0.4 } ?? s.watts
-        s.watts = smoothedWatts ?? s.watts
-        smoothedAmps = smoothedAmps.map { $0 * 0.6 + Double(s.amps) * 0.4 } ?? Double(s.amps)
-        learnLimit(s)
-        if s.charging && Self.chargeLimit < 100 {
-            s.minutes = Self.minutesToLimit(s, amps: smoothedAmps ?? Double(s.amps))
+    @discardableResult
+    private func refresh() -> BatteryState? {
+        guard let reading = Battery.read() else {
+            monitor = BatteryMonitor(detectedLimit: Self.detectedLimit)
+            view.update(nil)
+            item.button?.setAccessibilityLabel("Battery unavailable")
+            return nil
         }
-        state = s
-        view.state = s
+        let oldLimit = monitor.detectedLimit
+        let s = monitor.update(reading, setting: Self.limitSetting, now: ProcessInfo.processInfo.systemUptime)
+        if oldLimit != monitor.detectedLimit { Self.detectedLimit = monitor.detectedLimit }
+        view.update(s)
         item.button?.setAccessibilityLabel(accessibilityText(s))
+        return s
     }
 
     private func accessibilityText(_ s: BatteryState) -> String {
         var parts = ["Battery \(s.percent)%"]
         if s.charging { parts.append("charging at \(Int(s.watts.rounded())) watts") }
-        if let m = s.minutes { parts.append("\(BarView.fmt(m)) \(s.charging ? (Self.chargeLimit < 100 ? "to \(Self.chargeLimit)%" : "to full") : "remaining")") }
+        if s.plugged && !s.charging { parts.append(s.atLimit ? "Full" : "On hold") }
+        if let m = s.minutes { parts.append("\(BarView.fmt(m)) \(s.charging ? "to " + s.target : "remaining")") }
         if s.lowPower { parts.append("Low Power Mode on") }
         return parts.joined(separator: ", ")
     }
 
     // Build the menu fresh each time it opens
     func menuNeedsUpdate(_ menu: NSMenu) {
-        refresh()
         menu.removeAllItems()
-        if let s = state {
-            func info(_ t: String) { let i = NSMenuItem(title: t, action: nil, keyEquivalent: ""); i.isEnabled = false; menu.addItem(i) }
+        func info(_ title: String) {
+            menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
+        }
+        if let s = refresh() {
             info("Battery: \(s.percent)%")
             if s.charging {
                 info("Charging: \(String(format: "%.1f", s.watts)) W")
-                let target = Self.chargeLimit < 100 ? "\(Self.chargeLimit)%" : "full"
-                info("Time to \(target): \(s.minutes.map(BarView.fmt) ?? "Calculating…")")
+                info("Time to \(s.target): \(s.minutes.map(BarView.fmt) ?? "Calculating…")")
             } else if s.plugged {
-                info(s.full ? "Fully charged" : s.percent >= Self.chargeLimit ? "Charged to \(Self.chargeLimit)% limit" : "Plugged in, not charging")
+                info(s.full ? "Fully charged" : s.atLimit ? "Charged to \(s.limit)% limit" : "Plugged in, not charging")
             } else {
                 info("Using: \(String(format: "%.1f", s.watts)) W")
                 info("Time left: \(s.minutes.map(BarView.fmt) ?? "Calculating…")")
             }
-            if let a = s.adapterWatts, s.plugged { info("Charger: \(a) W") }
+            if s.plugged, let a = Battery.adapterWatts() { info("Charger: \(a) W") }
             info("Low Power Mode: \(s.lowPower ? "On" : "Off")")
             if let h = s.healthPercent { info("Health: \(h)%" + (s.cycles.map { " · \($0) cycles" } ?? "")) }
+            else if let cycles = s.cycles { info("Cycles: \(cycles)") }
             if let t = s.temperatureC { info("Temperature: \(String(format: "%.1f", t)) °C") }
         } else {
-            let i = NSMenuItem(title: "No battery found", action: nil, keyEquivalent: ""); i.isEnabled = false; menu.addItem(i)
+            info("Battery unavailable")
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Battery Settings…", action: #selector(openSettings), keyEquivalent: "").target = self
@@ -344,7 +265,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(limitItem)
         let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let status = SMAppService.mainApp.status
+        login.state = status == .enabled ? .on : .off
+        if status == .requiresApproval { login.title = "Approve Open at Login…" }
         menu.addItem(login)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit BatteryBar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -361,19 +284,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleLogin() {
         do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
+            let service = SMAppService.mainApp
+            switch service.status {
+            case .enabled: try service.unregister()
+            case .requiresApproval: SMAppService.openSystemSettingsLoginItems()
+            default:
+                try service.register()
+                if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            }
         } catch {
-            NSSound.beep()
+            NSAlert(error: error).runModal()
         }
     }
 }
 
 // `BatteryBar --render out.png` draws sample states (light and dark) to an image, for checking the design.
-func renderPreview(to path: String) {
+func renderPreview(to path: String) throws {
     func st(_ p: Int, plugged: Bool, charging: Bool, full: Bool = false, w: Double, m: Int?, low: Bool) -> BatteryState {
-        var s = BatteryState(); s.percent = p; s.plugged = plugged; s.charging = charging; s.full = full
-        s.watts = w; s.minutes = m; s.lowPower = low; return s
+        BatteryState(percent: p, plugged: plugged, charging: charging, full: full,
+                     watts: w, minutes: m, lowPower: low, limit: 80)
     }
     var states: [BatteryState?] = [
         st(42, plugged: true, charging: true, w: 36.4, m: 65, low: true),
@@ -384,7 +313,10 @@ func renderPreview(to path: String) {
         st(63, plugged: false, charging: false, w: 7.2, m: nil, low: false),
         st(14, plugged: false, charging: false, w: 6, m: 48, low: true),
     ]
-    if !CommandLine.arguments.contains("--samples"), let live = Battery.read() { states.insert(live, at: 0) }
+    if !CommandLine.arguments.contains("--samples"), let live = Battery.read() {
+        var monitor = BatteryMonitor(detectedLimit: AppDelegate.detectedLimit)
+        states.insert(monitor.update(live, setting: AppDelegate.limitSetting, now: 0), at: 0)
+    }
     let scale: CGFloat = 4, cellW: CGFloat = 67, cellH: CGFloat = 22, pad: CGFloat = 8
     let size = NSSize(width: (cellW + pad) * 2 + pad, height: (cellH + pad) * CGFloat(states.count) + pad)
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
@@ -400,7 +332,7 @@ func renderPreview(to path: String) {
         for (row, s) in states.enumerated() {
             let v = BarView(frame: NSRect(x: 0, y: 0, width: cellW, height: cellH))
             v.appearance = NSAppearance(named: name)
-            v.state = s
+            v.update(s)
             let y = size.height - CGFloat(row + 1) * (cellH + pad)
             NSGraphicsContext.current?.saveGraphicsState()
             let t = NSAffineTransform(); t.translateX(by: x, yBy: y); t.concat()
@@ -409,12 +341,24 @@ func renderPreview(to path: String) {
         }
     }
     NSGraphicsContext.restoreGraphicsState()
-    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    guard let png = rep.representation(using: .png, properties: [:]) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    try png.write(to: URL(fileURLWithPath: path), options: .atomic)
 }
 
-if let i = CommandLine.arguments.firstIndex(of: "--render"), i + 1 < CommandLine.arguments.count {
-    renderPreview(to: CommandLine.arguments[i + 1])
-    exit(0)
+if let i = CommandLine.arguments.firstIndex(of: "--render") {
+    guard i + 1 < CommandLine.arguments.count, !CommandLine.arguments[i + 1].hasPrefix("--") else {
+        fputs("Usage: BatteryBar --render output.png [--samples]\n", stderr)
+        exit(2)
+    }
+    do {
+        try renderPreview(to: CommandLine.arguments[i + 1])
+        exit(0)
+    } catch {
+        fputs("Cannot render preview: \(error.localizedDescription)\n", stderr)
+        exit(1)
+    }
 }
 
 let app = NSApplication.shared

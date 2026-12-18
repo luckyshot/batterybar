@@ -13,18 +13,18 @@ The built-in battery icon tells you a percentage and not much else. BatteryBar s
 - 🔋 **Percentage, big and clear**, on the top line
 - ⏱️ **Time to full, or to your charge limit:** charging to 80%? It counts down to 80%, not 100%
 - ⏳ **Time left on battery**, when you're unplugged
-- ⚡ **Charging wattage**, so you know if that charger (or cable) is actually any good
+- ⚡ **Charging wattage** shows the power going into the battery
 - 🍃 **Low Power Mode indicator**, a small leaf, no distracting colour change
 - 🎯 **Smart charge limit:** set it in the menu, or leave it on **Auto** and BatteryBar learns the level where your Mac stops charging (macOS's limit, AlDente, etc.). At the limit the battery shows as **Full**
 - 🔴 **Low battery warning:** the battery turns red at 20% or less
 - 🌗 **Light and dark menu bars**, native look, crisp on Retina
 
-Click the icon for the details: exact wattage, charger rating, battery health, cycle count and temperature, plus quick links to Battery Settings and **Open at Login**.
+Click the icon for the details: smoothed battery power, charger rating, estimated health, cycle count and temperature when available, plus quick links to Battery Settings and **Open at Login**.
 
 ## Light by design
 
-- **No measurable battery cost:** it reads macOS's own battery data (IOKit) every 10 seconds, and instantly when you plug in or unplug. ~0% CPU.
-- **Tiny:** one Swift file, no dependencies, no frameworks, no background helpers.
+- **Lightweight** — reads IOKit about every 10 seconds and on power changes. Only requests a redraw when the visible reading changes. Charger details are queried when you open the menu while plugged in.
+- **Small** — Swift and macOS system frameworks, with no third-party dependencies or background helpers.
 - **Private:** no network access, no analytics, no accounts. Nothing leaves your Mac.
 - **Native:** AppKit + SF Symbols, Universal binary (Apple silicon and Intel).
 
@@ -58,20 +58,29 @@ Hide the built-in battery icon in **System Settings → Control Center → Batte
 
 ## Charge limit
 
-macOS doesn't let other apps read the charge limit, so BatteryBar offers three ways to know it, in **Charge Limit** in the menu:
+**Charge Limit** changes the display and estimates only. It cannot stop your Mac from charging. Choose the setting that matches how you manage charging.
 
-- **Auto** (default): when your Mac stays plugged in at the same level without charging, BatteryBar remembers that level. If it later charges beyond it, it forgets it again.
+- **Auto** (default): BatteryBar remembers a level from 50% to 99% after at least 20 seconds of matching readings while plugged in, paused and below full. A higher reading clears it. Temporary pauses can look like limits, so choose a manual setting if Auto guesses wrong.
 - **80%, 85%, 90%, 95%:** set it yourself.
 - **None (100%):** uses macOS's own time-to-full estimate.
 
 The battery fill is scaled to your limit: with an 80% limit, 80% shows as a completely full battery, and 40% as half full.
 
-Up to around 80%, batteries charge at a near-constant rate, so the time to your limit is accurate.
+Time to a lower limit uses the remaining percentage, battery capacity and smoothed charging current. It can change as charging slows or your workload changes. If charging continues at or above the target, BatteryBar shows time to full. An unavailable estimate appears as `–:––`.
+
+Battery power is estimated from current and voltage. It excludes power used directly by the Mac while plugged in, so it can be much lower than the charger rating.
 
 ## For developers
 
 - `./build.sh` builds a Universal, ad-hoc signed app into `build/`.
-- `BatteryBar --render out.png` draws every state (light and dark) to an image. Add `--samples` to leave out your live reading. This is how `docs/states.png` is made.
+- `./test.sh` runs synthetic battery and limit checks, builds the app, checks both architectures and exercises preview rendering. Run it in a logged-in macOS session.
+- `Sources/Battery.swift` decodes battery readings and tracks charge limits. `Sources/main.swift` handles IOKit, the menu bar, login items and preview rendering.
+
+Generate the light and dark examples with a fixed 80% target. Omit `--samples` to include a live reading.
+
+```sh
+build/BatteryBar.app/Contents/MacOS/BatteryBar --render build/samples.png --samples
+```
 
 ## License
 

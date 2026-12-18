@@ -1,18 +1,24 @@
 #!/bin/zsh
-# Builds BatteryBar.app into ./build (universal binary, ad-hoc signed).
+# Build and sign in a temporary directory so a failed compile preserves the last build.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP=build/BatteryBar.app
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp Info.plist "$APP/Contents/Info.plist"
+mkdir -p build
+work=$(mktemp -d build/batterybar.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+app="$work/BatteryBar.app"
+binary="$app/Contents/MacOS/BatteryBar"
+mkdir -p "$app/Contents/MacOS"
+cp Info.plist "$app/Contents/Info.plist"
 
 for arch in arm64 x86_64; do
-  swiftc -O -target $arch-apple-macos13.0 Sources/main.swift -o build/BatteryBar-$arch
+  swiftc -Osize -whole-module-optimization -target "$arch-apple-macos13.0" Sources/*.swift -o "$work/$arch"
 done
-lipo -create build/BatteryBar-arm64 build/BatteryBar-x86_64 -output "$APP/Contents/MacOS/BatteryBar"
-rm build/BatteryBar-arm64 build/BatteryBar-x86_64
+lipo -create "$work/arm64" "$work/x86_64" -output "$binary"
+strip -x "$binary"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
 
-codesign --force --sign - "$APP"
-echo "Built $APP"
+rm -rf build/BatteryBar.app
+mv "$app" build/
+echo "Built build/BatteryBar.app"
