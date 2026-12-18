@@ -12,7 +12,7 @@ jobs:
   release:
     # A maintainer can retry a missed tag by pushing "Publish vX.Y.Z" on main.
     if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.event.head_commit.message, 'Publish v')
-    runs-on: macos-15
+    runs-on: macos-latest
     permissions:
       contents: write
     timeout-minutes: 15
