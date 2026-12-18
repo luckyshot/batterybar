@@ -1,0 +1,29 @@
+name: Release BatteryBar
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check version, test and package
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+          test "$GITHUB_REF_NAME" = "v$version"
+          ./test.sh
+          ./package.sh
+      - name: Publish verified universal app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="build/BatteryBar-${GITHUB_REF_NAME#v}.zip"
+          gh release create "$GITHUB_REF_NAME" "$archive" "$archive.sha256" \
+            --verify-tag --title "BatteryBar $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md

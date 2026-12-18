@@ -8,8 +8,9 @@ work=$(mktemp -d build/batterybar.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 app="$work/BatteryBar.app"
 binary="$app/Contents/MacOS/BatteryBar"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Info.plist "$app/Contents/Info.plist"
+cp Resources/AppIcon.icns "$app/Contents/Resources/"
 
 for arch in arm64 x86_64; do
   swiftc -Osize -whole-module-optimization -target "$arch-apple-macos13.0" Sources/*.swift -o "$work/$arch"

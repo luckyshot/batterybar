@@ -30,7 +30,9 @@ Click the icon for the details: smoothed battery power, charger rating, estimate
 
 ## Install
 
-Requires macOS 13 Ventura or later and the Xcode Command Line Tools (`xcode-select --install`).
+[Download the latest universal ZIP](https://github.com/luckyshot/batterybar/releases/latest) for macOS 13 Ventura or later. Unzip it and move BatteryBar to Applications. The download is ad-hoc signed and unnotarized, so macOS may block the first launch.
+
+To build locally, install the Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
 git clone https://github.com/luckyshot/batterybar.git
@@ -73,6 +75,7 @@ Battery power is estimated from current and voltage. It excludes power used dire
 ## For developers
 
 - `./build.sh` builds a Universal, ad-hoc signed app into `build/`.
+- Run `./test.sh && ./package.sh` to verify the app and create a ZIP and SHA-256 checksum. Pushing a version tag matching `Info.plist` (for example `v0.2.0`) publishes these files to GitHub Releases. Update `RELEASE_NOTES.md` before tagging.
 - `./test.sh` runs synthetic battery and limit checks, builds the app, checks both architectures and exercises preview rendering. Run it in a logged-in macOS session.
 - `Sources/Battery.swift` decodes battery readings and tracks charge limits. `Sources/main.swift` handles IOKit, the menu bar, login items and preview rendering.
 
