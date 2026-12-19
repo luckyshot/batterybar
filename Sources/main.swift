@@ -89,11 +89,18 @@ final class BarView: NSView {
         outline.close()
         outline.fill()
 
+        // Use the charged portion's color for the outline as well.
+        let fillColor: NSColor
+        if (icon?.percent ?? 100) <= 20 {
+            fillColor = NSColor.systemRed.withAlphaComponent(dark ? 0.6 : 0.5)
+        } else {
+            fillColor = NSColor(white: dark ? 1 : 0, alpha: dark ? 0.24 : 0.12)
+        }
         let px = 1 / max(window?.backingScaleFactor ?? 2, 1)
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
         outline.lineWidth = 2 * px
-        text.withAlphaComponent(dark ? 0.55 : 0.45).setStroke()
+        fillColor.setStroke()
         outline.stroke()
         NSGraphicsContext.restoreGraphicsState()
 
@@ -103,12 +110,6 @@ final class BarView: NSView {
         }
 
         // Fill (battery level)
-        let fillColor: NSColor
-        if s.percent <= 20 {
-            fillColor = NSColor.systemRed.withAlphaComponent(dark ? 0.6 : 0.5)
-        } else {
-            fillColor = NSColor(white: dark ? 1 : 0, alpha: dark ? 0.24 : 0.12)
-        }
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
         fillColor.setFill()

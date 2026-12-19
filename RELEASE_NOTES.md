@@ -1,8 +1,7 @@
-BatteryBar v0.2.1 for macOS 13 or later on Apple silicon and Intel Macs.
+BatteryBar v0.2.2 for macOS 13 or later on Apple silicon and Intel Macs.
 
-- A thin outline keeps the empty end of the battery visible in light and dark menu bars.
-- The tip joins the battery body, saving one point of menu bar space without shrinking the text.
+- Match the battery outline to the fill color and opacity, including red at low charge.
 
-Download **BatteryBar-0.2.1.zip**, unzip it and move BatteryBar to Applications. The app is ad-hoc signed and has not been notarized by Apple. macOS may block it on first launch. You can also build from the tagged source using the README.
+Download BatteryBar-0.2.2.zip and move BatteryBar to Applications. The app is ad-hoc signed and unnotarized. macOS may block it on first launch.
 
-To verify the download, put the ZIP and its matching checksum in the same folder and run `shasum -a 256 -c BatteryBar-0.2.1.zip.sha256` there.
+Verify the download with `shasum -a 256 -c BatteryBar-0.2.2.zip.sha256` in the folder containing both files.

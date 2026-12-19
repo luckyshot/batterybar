@@ -77,7 +77,7 @@ Battery power is estimated from current and voltage. It excludes power used dire
 ## For developers
 
 - `./build.sh` builds a Universal, ad-hoc signed app into `build/`.
-- Run `./test.sh && ./package.sh` to verify the app and create a ZIP and SHA-256 checksum. Pushing a version tag matching `Info.plist` (for example `v0.2.1`) publishes these files to GitHub Releases. Update `RELEASE_NOTES.md` before tagging.
+- Run `./test.sh && ./package.sh` to verify the app and create a ZIP and SHA-256 checksum. Pushing a version tag matching `Info.plist` (for example `v0.2.2`) publishes these files to GitHub Releases. Update `RELEASE_NOTES.md` before tagging.
 - `./test.sh` runs synthetic battery and limit checks, builds the app, checks both architectures and exercises preview rendering. Run it in a logged-in macOS session.
 - `Sources/Battery.swift` decodes battery readings and tracks charge limits. `Sources/main.swift` handles IOKit, the menu bar, login items and preview rendering.
 
