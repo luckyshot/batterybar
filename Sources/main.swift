@@ -29,6 +29,7 @@ enum Battery {
 // MARK: - Menu bar drawing
 
 final class BarView: NSView {
+    static let itemWidth: CGFloat = 66
     // Ignore changes to menu-only details and sub-watt fluctuations.
     private struct Icon: Equatable {
         let percent: Int
@@ -61,20 +62,40 @@ final class BarView: NSView {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         // 1pt below, 2pt above: leaves a hairline of breathing room under the top of the menu bar
         let h = min(bounds.height - 2.5, 21)
-        let capW: CGFloat = 1.5, capGap: CGFloat = 1
-        let rect = NSRect(x: 1, y: 1, width: bounds.width - 2 - capW - capGap, height: h)
+        let capW: CGFloat = 1.5
+        let rect = NSRect(x: 1, y: 1, width: bounds.width - 2 - capW, height: h)
         let radius: CGFloat = 5
         let text = NSColor.labelColor
 
         // Track
         NSColor(white: dark ? 1 : 0, alpha: dark ? 0.10 : 0.06).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+        // Trace the terminal as part of the body so there is no internal seam.
+        let outline = NSBezierPath()
+        let minX = rect.minX, right = rect.maxX
+        let bottom = rect.minY, top = rect.maxY
+        let tipBottom = rect.midY - 3.5, tipTop = rect.midY + 3.5
+        func corner(_ x: CGFloat, _ y: CGFloat, toward next: NSPoint, radius: CGFloat) {
+            outline.appendArc(from: NSPoint(x: x, y: y), to: next, radius: radius)
+        }
+        outline.move(to: NSPoint(x: rect.midX, y: bottom))
+        corner(right, bottom, toward: NSPoint(x: right, y: tipBottom), radius: radius)
+        outline.line(to: NSPoint(x: right, y: tipBottom))
+        corner(right + capW, tipBottom, toward: NSPoint(x: right + capW, y: tipTop), radius: capW / 2)
+        corner(right + capW, tipTop, toward: NSPoint(x: right, y: tipTop), radius: capW / 2)
+        outline.line(to: NSPoint(x: right, y: tipTop))
+        corner(right, top, toward: NSPoint(x: minX, y: top), radius: radius)
+        corner(minX, top, toward: NSPoint(x: minX, y: bottom), radius: radius)
+        corner(minX, bottom, toward: NSPoint(x: right, y: bottom), radius: radius)
+        outline.close()
+        outline.fill()
 
-        // Battery tip on the right
-        let cap = NSBezierPath()
-        cap.appendRoundedRect(NSRect(x: rect.maxX + capGap, y: rect.midY - 3.5, width: capW, height: 7),
-                              xRadius: capW / 2, yRadius: capW / 2)
-        cap.fill()
+        let px = 1 / max(window?.backingScaleFactor ?? 2, 1)
+        NSGraphicsContext.saveGraphicsState()
+        outline.addClip()
+        outline.lineWidth = 2 * px
+        text.withAlphaComponent(dark ? 0.55 : 0.45).setStroke()
+        outline.stroke()
+        NSGraphicsContext.restoreGraphicsState()
 
         guard let s = icon else {
             draw("–", at: NSPoint(x: rect.minX + 6, y: rect.midY - 6), font: .systemFont(ofSize: 10.5, weight: .semibold), color: text)
@@ -89,20 +110,19 @@ final class BarView: NSView {
             fillColor = NSColor(white: dark ? 1 : 0, alpha: dark ? 0.24 : 0.12)
         }
         NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip()
+        outline.addClip()
         fillColor.setFill()
         // Reaching the charge limit counts as full while plugged in: body and tip draw completely filled
-        let level = s.full ? 1 : min(1, CGFloat(s.percent) / CGFloat(s.limit))
-        NSRect(x: rect.minX, y: rect.minY, width: rect.width * level, height: rect.height).fill()
+        let level = min(1, CGFloat(s.percent) / CGFloat(s.limit))
+        let fillWidth = s.full ? rect.width + capW : rect.width * level
+        NSRect(x: rect.minX, y: rect.minY, width: fillWidth, height: rect.height).fill()
         NSGraphicsContext.restoreGraphicsState()
-        if s.full { fillColor.setFill(); cap.fill() }   // the tip fills too (same layered colour as the body)
 
         // Two lines centred as a block on their cap heights (not line boxes, which carry extra padding)
         let topFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
         let botFont = NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .regular)
         let gap: CGFloat = 2
         let block = topFont.capHeight + gap + botFont.capHeight
-        let px = 1 / max(window?.backingScaleFactor ?? 2, 1)
         let botBase = ((rect.midY - block / 2 - 0.5) / px).rounded() * px   // -0.5: optical, digits/% sit a touch above cap height
         let topBase = botBase + botFont.capHeight + gap
         let topY = topBase + topFont.descender     // draw(at:) takes the line's bottom, below the baseline
@@ -151,7 +171,7 @@ final class BarView: NSView {
 // MARK: - App
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private let item = NSStatusBar.system.statusItem(withLength: 67)
+    private let item = NSStatusBar.system.statusItem(withLength: BarView.itemWidth)
     private let view = BarView()
     private var timer: Timer?
     private var monitor = BatteryMonitor(detectedLimit: AppDelegate.detectedLimit)
@@ -317,7 +337,7 @@ func renderPreview(to path: String) throws {
         var monitor = BatteryMonitor(detectedLimit: AppDelegate.detectedLimit)
         states.insert(monitor.update(live, setting: AppDelegate.limitSetting, now: 0), at: 0)
     }
-    let scale: CGFloat = 4, cellW: CGFloat = 67, cellH: CGFloat = 22, pad: CGFloat = 8
+    let scale: CGFloat = 4, cellW = BarView.itemWidth, cellH: CGFloat = 22, pad: CGFloat = 8
     let size = NSSize(width: (cellW + pad) * 2 + pad, height: (cellH + pad) * CGFloat(states.count) + pad)
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,

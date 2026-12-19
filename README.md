@@ -7,7 +7,7 @@
 The built-in battery icon tells you a percentage and not much else. BatteryBar shows how fast you're charging, how long until you hit your charge limit, and how long you've got left on battery, all at a glance, in an icon that still looks like a battery.
 
 <p align="center">
-  <img src="docs/states.png" width="320" alt="BatteryBar in light and dark menu bars: charging, at the charge limit, on battery, Low Power Mode and low battery">
+  <img src="docs/states.png" width="320" alt="Outlined BatteryBar with an attached tip in light and dark menu bars: charging, at the charge limit, on battery, Low Power Mode and low battery">
 </p>
 
 ## What you get
@@ -77,7 +77,7 @@ Battery power is estimated from current and voltage. It excludes power used dire
 ## For developers
 
 - `./build.sh` builds a Universal, ad-hoc signed app into `build/`.
-- Run `./test.sh && ./package.sh` to verify the app and create a ZIP and SHA-256 checksum. Pushing a version tag matching `Info.plist` (for example `v0.2.0`) publishes these files to GitHub Releases. Update `RELEASE_NOTES.md` before tagging.
+- Run `./test.sh && ./package.sh` to verify the app and create a ZIP and SHA-256 checksum. Pushing a version tag matching `Info.plist` (for example `v0.2.1`) publishes these files to GitHub Releases. Update `RELEASE_NOTES.md` before tagging.
 - `./test.sh` runs synthetic battery and limit checks, builds the app, checks both architectures and exercises preview rendering. Run it in a logged-in macOS session.
 - `Sources/Battery.swift` decodes battery readings and tracks charge limits. `Sources/main.swift` handles IOKit, the menu bar, login items and preview rendering.
 
