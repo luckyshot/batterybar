@@ -16,7 +16,7 @@ The built-in battery icon tells you a percentage and not much else. BatteryBar s
 - ⏱️ **Time to full, or to your charge limit:** charging to 80%? It counts down to 80%, not 100%
 - ⏳ **Time left on battery**, when you're unplugged
 - ⚡ **Charging wattage** shows the power going into the battery
-- 🍃 **Low Power Mode indicator**, a small leaf, no distracting colour change
+- 🍃 **Low Power Mode indicator**, a small leaf, no distracting color change
 - 🎯 **Smart charge limit:** set it in the menu, or leave it on **Auto** and BatteryBar learns the level where your Mac stops charging (macOS's limit, AlDente, etc.). At the limit the battery shows as **Full**
 - 🔴 **Low battery warning:** the battery turns red at 20% or less
 - 🌗 **Light and dark menu bars**, native look, crisp on Retina
@@ -32,9 +32,24 @@ Click the icon for the details: smoothed battery power, charger rating, estimate
 
 ## Install
 
-[Download the latest universal ZIP](https://github.com/luckyshot/batterybar/releases/latest) for macOS 13 Ventura or later. Unzip it and move BatteryBar to Applications. The download is ad-hoc signed and unnotarized, so macOS may block the first launch.
+BatteryBar needs macOS 13 Ventura or later.
 
-To build locally, install the Xcode Command Line Tools (`xcode-select --install`).
+### Download
+
+[Download the latest universal ZIP](https://github.com/luckyshot/batterybar/releases/latest), unzip it and move BatteryBar to Applications. The download is ad-hoc signed and unnotarized, so macOS may block the first launch: if it does, open **System Settings → Privacy & Security** and click **Open Anyway**. Each release includes a SHA-256 checksum (`shasum -a 256 -c BatteryBar-<version>.zip.sha256`).
+
+### Homebrew
+
+```sh
+brew install luckyshot/tap/batterybar
+open "$(brew --prefix)/opt/batterybar/BatteryBar.app"
+```
+
+The formula builds BatteryBar from source, which takes a few minutes, and keeps the app in Homebrew's folder.
+
+### Build from source
+
+Install the Xcode Command Line Tools (`xcode-select --install`), then:
 
 ```sh
 git clone https://github.com/luckyshot/batterybar.git
@@ -44,9 +59,11 @@ mv build/BatteryBar.app /Applications/
 open /Applications/BatteryBar.app
 ```
 
-Then click the icon and turn on **Open at Login**.
+### After installing
 
-Hide the built-in battery icon in **System Settings → Control Center → Battery → Don't Show in Menu Bar**.
+Click the icon and turn on **Open at Login**.
+
+To hide the built-in battery icon, set Battery to not show in **System Settings → Menu Bar** (on older macOS versions: **System Settings → Control Center → Battery → Don't Show in Menu Bar**).
 
 ## Reading the icon
 
@@ -58,7 +75,7 @@ Hide the built-in battery icon in **System Settings → Control Center → Batte
 | `63%` / `–:––` | On battery, macOS is still estimating |
 | 🍃 | Low Power Mode is on |
 | Red fill | 20% or less |
-| `On hold` | Plugged in but paused below your limit (e.g. macOS Optimised Charging) |
+| `On hold` | Plugged in but paused below your limit (e.g. macOS Optimized Battery Charging) |
 
 ## Charge limit
 
