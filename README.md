@@ -7,7 +7,7 @@
 The built-in battery icon tells you a percentage and not much else. BatteryBar shows how fast you're charging, how long until you hit your charge limit, and how long you've got left on battery, all at a glance, in an icon that still looks like a battery.
 
 <p align="center">
-  <img src="docs/states.png" width="320" alt="Outlined BatteryBar with an attached tip in light and dark menu bars: charging, at the charge limit, on battery, Low Power Mode and low battery">
+  <img src="docs/states.png" width="320" alt="Outlined BatteryBar with an attached tip in light and dark menu bars, with CPU and GPU load rings: charging, at the charge limit, on battery, Low Power Mode and low battery">
 </p>
 
 ## What you get
@@ -19,13 +19,14 @@ The built-in battery icon tells you a percentage and not much else. BatteryBar s
 - 🍃 **Low Power Mode indicator**, a small leaf, no distracting color change
 - 🎯 **Smart charge limit:** set it in the menu, or leave it on **Auto** and BatteryBar learns the level where your Mac stops charging (macOS's limit, AlDente, etc.). At the limit the battery shows as **Full**
 - 🔴 **Low battery warning:** the battery turns red at 20% or less
+- 🖥️ **CPU and GPU load:** two small rings, CPU on the left and GPU on the right, show how hard your Mac is working. You can turn them off in the menu
 - 🌗 **Light and dark menu bars**, native look, crisp on Retina
 
 Click the icon for the details: smoothed battery power, charger rating, estimated health, cycle count and temperature when available, plus quick links to Battery Settings and **Open at Login**.
 
 ## Light by design
 
-- **Lightweight** — reads IOKit about every 10 seconds and on power changes. Only requests a redraw when the visible reading changes. Charger details are queried when you open the menu while plugged in.
+- **Lightweight** — reads the battery and system load about every 10 seconds and on power changes. Only requests a redraw when the visible reading changes. Charger details are queried when you open the menu while plugged in.
 - **Small** — Swift and macOS system frameworks, with no third-party dependencies or background helpers.
 - **Private:** no network access, no analytics, no accounts. Nothing leaves your Mac.
 - **Native:** AppKit + SF Symbols, Universal binary (Apple silicon and Intel).
@@ -75,7 +76,16 @@ To hide the built-in battery icon, set Battery to not show in **System Settings 
 | `63%` / `–:––` | On battery, macOS is still estimating |
 | 🍃 | Low Power Mode is on |
 | Red fill | 20% or less |
+| Two rings | CPU (left) and GPU (right) load. Fuller means busier |
 | `On hold` | Plugged in but paused below your limit (e.g. macOS Optimized Battery Charging) |
+
+## CPU and GPU load
+
+The rings fill in five steps. Click the icon for the exact percentages, or turn off **Show CPU and GPU Load** to hide the rings, stop the readings and make the icon narrower.
+
+- CPU is the average across all cores since the last reading, so one fully busy core on a 10-core Mac shows as 10%.
+- GPU is the latest value reported by the graphics driver. macOS doesn't document it, so the GPU ring is hidden on Macs that don't provide it.
+- Readings are about 10 seconds apart, so short spikes may not show.
 
 ## Charge limit
 
@@ -95,8 +105,8 @@ Battery power is estimated from current and voltage. It excludes power used dire
 
 - `./build.sh` builds a Universal, ad-hoc signed app into `build/`.
 - Run `./test.sh && ./package.sh` to verify the app and create a ZIP and SHA-256 checksum. Pushing a version tag matching `Info.plist` (for example `v0.2.2`) publishes these files to GitHub Releases. Update `RELEASE_NOTES.md` before tagging.
-- `./test.sh` runs synthetic battery and limit checks, builds the app, checks both architectures and exercises preview rendering. Run it in a logged-in macOS session.
-- `Sources/Battery.swift` decodes battery readings and tracks charge limits. `Sources/main.swift` handles IOKit, the menu bar, login items and preview rendering.
+- `./test.sh` runs synthetic battery, limit and load checks, builds the app, checks both architectures and exercises preview rendering. Run it in a logged-in macOS session.
+- `Sources/Battery.swift` decodes battery readings and tracks charge limits. `Sources/Load.swift` reads CPU and GPU load. `Sources/main.swift` handles IOKit, the menu bar, login items and preview rendering.
 
 Generate the light and dark examples with a fixed 80% target. Omit `--samples` to include a live reading.
 

@@ -49,4 +49,12 @@ assert(!held(70, 102).atLimit)
 assert(held(70, 122).atLimit)
 assert(monitor.update(continued, setting: 0, now: 130).limit == 100)
 assert(monitor.detectedLimit == 0)
-print("Battery checks passed")
+
+// CPU ticks are user, system, idle, nice, and wrap at 32 bits.
+assert(LoadMonitor.busyPercent(from: [0, 0, 0, 0], to: [10, 5, 80, 5]) == 20)
+assert(LoadMonitor.busyPercent(from: [UInt32.max, 0, 0, 0], to: [9, 0, 90, 0]) == 10)
+assert(LoadMonitor.busyPercent(from: [1, 1, 1, 1], to: [1, 1, 1, 1]) == nil)
+assert([0, 7, 8, 25, 45, 65, 85, 100].map { LoadMonitor.level($0, previous: 0) } == [0, 0, 1, 2, 3, 4, 5, 5])
+assert(LoadMonitor.level(22, previous: 2) == 2 && LoadMonitor.level(20, previous: 2) == 1)
+assert(LoadMonitor.level(0, previous: 5) == 0)
+print("Battery and load checks passed")

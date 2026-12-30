@@ -30,6 +30,12 @@ enum Battery {
 
 final class BarView: NSView {
     static let itemWidth: CGFloat = 66
+    static let loadItemWidth: CGFloat = 76   // room for the rings beside the bolt and leaf
+    /// Ring steps 0...5. A nil GPU hides its ring.
+    struct Load: Equatable {
+        let cpu: Int
+        let gpu: Int?
+    }
     // Ignore changes to menu-only details and sub-watt fluctuations.
     private struct Icon: Equatable {
         let percent: Int
@@ -40,15 +46,17 @@ final class BarView: NSView {
         let time: String
     }
     private var icon: Icon?
+    private var load: Load?
 
-    func update(_ state: BatteryState?) {
+    func update(_ state: BatteryState?, load newLoad: Load?) {
         let next = state.map { s in
             Icon(percent: s.percent, limit: s.limit, full: s.atLimit || s.percent == 100,
                  lowPower: s.lowPower, watts: s.charging ? Int(s.watts.rounded()) : nil,
                  time: s.plugged && !s.charging ? (s.atLimit ? "Full" : "On hold") : s.minutes.map(Self.fmt) ?? "–:––")
         }
-        guard next != icon else { return }
+        guard next != icon || newLoad != load else { return }
         icon = next
+        load = newLoad
         needsDisplay = true
     }
 
@@ -105,6 +113,7 @@ final class BarView: NSView {
         NSGraphicsContext.restoreGraphicsState()
 
         guard let s = icon else {
+            drawRings(right: rect.maxX - 4.5, midY: rect.midY, color: text)
             draw("–", at: NSPoint(x: rect.minX + 6, y: rect.midY - 6), font: .systemFont(ofSize: 10.5, weight: .semibold), color: text)
             return
         }
@@ -136,7 +145,8 @@ final class BarView: NSView {
         if s.watts != nil {
             x += symbol("bolt.fill", centeredAt: NSPoint(x: x, y: iconMid), size: 8, color: text) + 1
         }
-        if s.lowPower {
+        let ringsLeft = drawRings(right: rect.maxX - 4.5, midY: iconMid, color: text)
+        if s.lowPower && x + 9 <= ringsLeft {   // no room only at 100% while still charging
             symbol("leaf.fill", centeredAt: NSPoint(x: x, y: iconMid), size: 7.5, color: text.withAlphaComponent(0.8))
         }
 
@@ -147,6 +157,29 @@ final class BarView: NSView {
             let width = (w as NSString).size(withAttributes: [.font: botFont]).width
             draw(w, at: NSPoint(x: rect.maxX - 5 - width, y: botY), font: botFont, color: text)
         }
+    }
+
+    /// CPU then GPU, filling clockwise from the top. Returns the left edge.
+    @discardableResult
+    private func drawRings(right: CGFloat, midY: CGFloat, color: NSColor) -> CGFloat {
+        guard let load else { return right }
+        let size: CGFloat = 7, line: CGFloat = 1.75, gap: CGFloat = 1.5
+        var x = right
+        for level in [load.gpu, load.cpu].compactMap({ $0 }) {
+            let center = NSPoint(x: x - size / 2, y: midY)
+            func arc(_ fraction: CGFloat, alpha: CGFloat) {
+                let path = NSBezierPath()
+                path.appendArc(withCenter: center, radius: (size - line) / 2,
+                               startAngle: 90, endAngle: 90 - 360 * fraction, clockwise: true)
+                path.lineWidth = line
+                color.withAlphaComponent(alpha).setStroke()
+                path.stroke()
+            }
+            arc(1, alpha: 0.2)
+            if level > 0 { arc(CGFloat(level) / 5, alpha: 0.85) }
+            x -= size + gap
+        }
+        return x + gap
     }
 
     static func fmt(_ m: Int) -> String { String(format: "%d:%02d", m / 60, m % 60) }
@@ -176,7 +209,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let view = BarView()
     private var timer: Timer?
     private var monitor = BatteryMonitor(detectedLimit: AppDelegate.detectedLimit)
+    private var loadMonitor: LoadMonitor?   // nil while hidden, so nothing is read
 
+    static var showLoad: Bool {
+        get { UserDefaults.standard.object(forKey: "showLoad") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "showLoad") }
+    }
     /// Limit chosen in the menu: 0 = Auto (learned from where charging stops), otherwise 80...100.
     static var limitSetting: Int {
         get { UserDefaults.standard.integer(forKey: "chargeLimit") }
@@ -198,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
 
-        refresh()
+        applyLoadSetting()
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.refresh() }
         timer?.tolerance = 3
 
@@ -215,18 +253,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func applyLoadSetting() {
+        loadMonitor = Self.showLoad ? LoadMonitor() : nil
+        item.length = Self.showLoad ? BarView.loadItemWidth : BarView.itemWidth
+        refresh()
+    }
+
     @discardableResult
     private func refresh() -> BatteryState? {
+        loadMonitor?.update(now: ProcessInfo.processInfo.systemUptime)
+        let load = loadMonitor.map { BarView.Load(cpu: $0.cpuLevel, gpu: $0.gpu == nil ? nil : $0.gpuLevel) }
         guard let reading = Battery.read() else {
             monitor = BatteryMonitor(detectedLimit: Self.detectedLimit)
-            view.update(nil)
-            item.button?.setAccessibilityLabel("Battery unavailable")
+            view.update(nil, load: load)
+            item.button?.setAccessibilityLabel((["Battery unavailable"] + loadText).joined(separator: ", "))
             return nil
         }
         let oldLimit = monitor.detectedLimit
         let s = monitor.update(reading, setting: Self.limitSetting, now: ProcessInfo.processInfo.systemUptime)
         if oldLimit != monitor.detectedLimit { Self.detectedLimit = monitor.detectedLimit }
-        view.update(s)
+        view.update(s, load: load)
         item.button?.setAccessibilityLabel(accessibilityText(s))
         return s
     }
@@ -237,7 +283,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if s.plugged && !s.charging { parts.append(s.atLimit ? "Full" : "On hold") }
         if let m = s.minutes { parts.append("\(BarView.fmt(m)) \(s.charging ? "to " + s.target : "remaining")") }
         if s.lowPower { parts.append("Low Power Mode on") }
-        return parts.joined(separator: ", ")
+        return (parts + loadText).joined(separator: ", ")
+    }
+
+    private var loadText: [String] {
+        [loadMonitor?.cpu.map { "CPU \($0)%" }, loadMonitor?.gpu.map { "GPU \($0)%" }].compactMap { $0 }
     }
 
     // Build the menu fresh each time it opens
@@ -265,6 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             info("Battery unavailable")
         }
+        if !loadText.isEmpty { info(loadText.joined(separator: " · ")) }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Battery Settings…", action: #selector(openSettings), keyEquivalent: "").target = self
         let limitItem = NSMenuItem(title: "Charge Limit", action: nil, keyEquivalent: "")
@@ -284,6 +335,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         limitItem.submenu = limitMenu
         menu.addItem(limitItem)
+        let load = NSMenuItem(title: "Show CPU and GPU Load", action: #selector(toggleLoad), keyEquivalent: "")
+        load.target = self
+        load.state = Self.showLoad ? .on : .off
+        menu.addItem(load)
         let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         let status = SMAppService.mainApp.status
@@ -301,6 +356,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func setLimit(_ sender: NSMenuItem) {
         Self.limitSetting = sender.tag
         refresh()
+    }
+
+    @objc private func toggleLoad() {
+        Self.showLoad.toggle()
+        applyLoadSetting()
     }
 
     @objc private func toggleLogin() {
@@ -338,7 +398,8 @@ func renderPreview(to path: String) throws {
         var monitor = BatteryMonitor(detectedLimit: AppDelegate.detectedLimit)
         states.insert(monitor.update(live, setting: AppDelegate.limitSetting, now: 0), at: 0)
     }
-    let scale: CGFloat = 4, cellW = BarView.itemWidth, cellH: CGFloat = 22, pad: CGFloat = 8
+    let loads = [(5, 3), (1, 0), (0, 0), (2, 1), (3, 5), (1, 4), (4, 2)].map { BarView.Load(cpu: $0.0, gpu: $0.1) }
+    let scale: CGFloat = 4, cellW = BarView.loadItemWidth, cellH: CGFloat = 22, pad: CGFloat = 8
     let size = NSSize(width: (cellW + pad) * 2 + pad, height: (cellH + pad) * CGFloat(states.count) + pad)
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -353,7 +414,7 @@ func renderPreview(to path: String) throws {
         for (row, s) in states.enumerated() {
             let v = BarView(frame: NSRect(x: 0, y: 0, width: cellW, height: cellH))
             v.appearance = NSAppearance(named: name)
-            v.update(s)
+            v.update(s, load: loads[row % loads.count])
             let y = size.height - CGFloat(row + 1) * (cellH + pad)
             NSGraphicsContext.current?.saveGraphicsState()
             let t = NSAffineTransform(); t.translateX(by: x, yBy: y); t.concat()
