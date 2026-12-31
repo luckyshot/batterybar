@@ -36,18 +36,25 @@ Click the icon for the details: smoothed battery power, charger rating, estimate
 
 BatteryBar needs macOS 13 Ventura or later.
 
-### Download
-
-[Download the latest universal ZIP](https://github.com/luckyshot/batterybar/releases/latest), unzip it and move BatteryBar to Applications. The download is ad-hoc signed and unnotarized, so macOS may block the first launch: if it does, open **System Settings → Privacy & Security** and click **Open Anyway**. Each release includes a SHA-256 checksum (`shasum -a 256 -c BatteryBar-<version>.zip.sha256`).
-
-### Homebrew
+### Homebrew (recommended)
 
 ```sh
 brew install luckyshot/tap/batterybar
 open "$(brew --prefix)/opt/batterybar/BatteryBar.app"
 ```
 
-The formula builds BatteryBar from source, which takes a few minutes, and keeps the app in Homebrew's folder.
+The formula builds BatteryBar from source, which usually takes under a minute, and keeps the app in Homebrew's folder.
+
+To update, quit BatteryBar from its menu, then run:
+
+```sh
+brew update && brew upgrade luckyshot/tap/batterybar
+open "$(brew --prefix)/opt/batterybar/BatteryBar.app"
+```
+
+### Download
+
+[Download the latest universal ZIP](https://github.com/luckyshot/batterybar/releases/latest), unzip it and move BatteryBar to Applications. The download is ad-hoc signed and unnotarized, so macOS may block the first launch: if it does, open **System Settings → Privacy & Security** and click **Open Anyway**. Each release includes a SHA-256 checksum (`shasum -a 256 -c BatteryBar-<version>.zip.sha256`).
 
 ### Build from source
 
