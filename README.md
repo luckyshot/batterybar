@@ -45,6 +45,14 @@ open "$(brew --prefix)/opt/batterybar/BatteryBar.app"
 
 The formula builds BatteryBar from source, which usually takes under a minute, and keeps the app in Homebrew's folder.
 
+To show it in Applications, add a link. You only need to do this once, as it keeps working after updates:
+
+```sh
+ln -s "$(brew --prefix)/opt/batterybar/BatteryBar.app" /Applications/
+```
+
+If you uninstall BatteryBar later, move the link to the Trash too.
+
 To update, quit BatteryBar from its menu, then run:
 
 ```sh
