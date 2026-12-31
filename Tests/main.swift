@@ -58,3 +58,9 @@ assert([0, 7, 8, 25, 45, 65, 85, 100].map { LoadMonitor.level($0, previous: 0) }
 assert(LoadMonitor.level(22, previous: 2) == 2 && LoadMonitor.level(20, previous: 2) == 1)
 assert(LoadMonitor.level(0, previous: 5) == 0)
 print("Battery and load checks passed")
+
+precondition(Sleep.disabled(in: " SleepDisabled     1\nCurrently in use:") == true)
+precondition(Sleep.disabled(in: " SleepDisabled 0") == false)
+precondition(Sleep.disabled(in: "Currently in use:\n sleep 1 (sleep prevented by Claude)") == false)
+precondition(Sleep.disabled(in: "System-wide power settings:") == nil)
+precondition(Sleep.disabled(in: " SleepDisabled ?\nCurrently in use:") == nil)

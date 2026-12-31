@@ -339,6 +339,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         load.target = self
         load.state = Self.showLoad ? .on : .off
         menu.addItem(load)
+        let awake = menu.addItem(withTitle: "Keep Awake with Lid Closed",
+                                 action: #selector(toggleSleep(_:)), keyEquivalent: "")
+        awake.target = self
+        if let disabled = Sleep.isDisabled() {
+            awake.state = disabled ? .on : .off
+        } else {
+            awake.title += " (Unavailable)"
+            awake.action = nil
+            awake.isEnabled = false
+        }
         let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         let status = SMAppService.mainApp.status
@@ -361,6 +371,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleLoad() {
         Self.showLoad.toggle()
         applyLoadSetting()
+    }
+
+    @objc private func toggleSleep(_ sender: NSMenuItem) {
+        let enable = sender.state == .off
+        NSApp.activate(ignoringOtherApps: true) // Menu bar apps otherwise open alerts behind other windows
+        if enable {
+            let warning = NSAlert()
+            warning.messageText = "Keep this Mac awake with the lid closed?"
+            warning.informativeText = "This disables sleep system-wide, even on battery and after BatteryBar quits. It can drain the battery and cause heat buildup. Keep your Mac on a ventilated surface and turn this off before putting it in a bag. Administrator approval may be needed for both changes."
+            warning.addButton(withTitle: "Keep Awake")
+            warning.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+            guard warning.runModal() == .alertFirstButtonReturn else { return }
+        }
+        let source = #"do shell script "/usr/bin/pmset -a disablesleep \#(enable ? 1 : 0)" with administrator privileges"#
+        var error: NSDictionary?
+        NSAppleScript(source: source)?.executeAndReturnError(&error)
+        if error?[NSAppleScript.errorNumber] as? Int == -128 { return }
+        guard Sleep.isDisabled() != enable else { return }
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t confirm the sleep setting"
+        alert.informativeText = error?[NSAppleScript.errorMessage] as? String
+            ?? "Check the menu again. To restore normal sleep, run sudo pmset -a disablesleep 0 in Terminal."
+        alert.runModal()
     }
 
     @objc private func toggleLogin() {

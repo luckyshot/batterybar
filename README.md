@@ -21,6 +21,7 @@ The built-in battery icon tells you a percentage and not much else. BatteryBar s
 - 🔴 **Low battery warning:** the battery turns red at 20% or less
 - 🖥️ **CPU and GPU load:** two small rings, CPU on the left and GPU on the right, show how hard your Mac is working. You can turn them off in the menu
 - 🌗 **Light and dark menu bars**, native look, crisp on Retina
+- 💻 **Keep Awake with Lid Closed** lets background tasks continue while the display is closed. This changes system-wide sleep on battery and AC, even after quitting BatteryBar. macOS may ask for administrator approval. Keep the Mac ventilated and turn it off in the menu before packing it away. To restore normal sleep manually, run `sudo pmset -a disablesleep 0`.
 
 Click the icon for the details: smoothed battery power, charger rating, estimated health, cycle count and temperature when available, plus quick links to Battery Settings and **Open at Login**.
 
