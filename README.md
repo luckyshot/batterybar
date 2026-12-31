@@ -21,7 +21,7 @@ The built-in battery icon tells you a percentage and not much else. BatteryBar s
 - 🔴 **Low battery warning:** the battery turns red at 20% or less
 - 🖥️ **CPU and GPU load:** two small rings, CPU on the left and GPU on the right, show how hard your Mac is working. You can turn them off in the menu
 - 🌗 **Light and dark menu bars**, native look, crisp on Retina
-- 💻 **Keep Awake with Lid Closed** lets background tasks continue while the display is closed. The battery outline turns cyan while it is on. This changes system-wide sleep on battery and AC, even after quitting BatteryBar. macOS may ask for administrator approval. Keep the Mac ventilated and turn it off in the menu before packing it away. To restore normal sleep manually, run `sudo pmset -a disablesleep 0`.
+- 💻 **Keep Awake with Lid Closed** lets background tasks continue while the display is closed. Choose 15 minutes to 8 hours, type your own number of minutes, or leave it on until you turn it off. The battery outline turns cyan while it is on, and the menu shows the time left. [How it works](#keep-awake)
 
 Click the icon for the details: smoothed battery power, charger rating, estimated health, cycle count and temperature when available, plus quick links to Battery Settings and **Open at Login**.
 
@@ -117,12 +117,22 @@ Time to a lower limit uses the remaining percentage, battery capacity and smooth
 
 Battery power is estimated from current and voltage. It excludes power used directly by the Mac while plugged in, so it can be much lower than the charger rating.
 
+## Keep Awake
+
+This disables sleep for the whole Mac, on battery and on AC. macOS may ask for administrator approval when you change it.
+
+- When the time is up, normal sleep returns by itself, even if you have quit BatteryBar. If the lid is still closed and no external display is in use, the Mac goes to sleep.
+- Choosing another time replaces the current one.
+- If you restart the Mac before the time is up, the timer is lost and sleep may stay disabled. The outline stays cyan if so: choose **Off** in the menu.
+- Keep the Mac ventilated, and choose **Off** before packing it away.
+- To restore normal sleep manually, run `sudo pmset -a disablesleep 0`.
+
 ## For developers
 
 - `./build.sh` builds a Universal, ad-hoc signed app into `build/`.
 - Run `./test.sh && ./package.sh` to verify the app and create a ZIP and SHA-256 checksum. Pushing a version tag matching `Info.plist` (for example `v0.4.0`) publishes these files to GitHub Releases. Update `RELEASE_NOTES.md` before tagging.
-- `./test.sh` runs synthetic battery, limit and load checks, builds the app, checks both architectures and exercises preview rendering. Run it in a logged-in macOS session.
-- `Sources/Battery.swift` decodes battery readings and tracks charge limits. `Sources/Load.swift` reads CPU and GPU load. `Sources/Sleep.swift` reads the system sleep setting. `Sources/main.swift` handles IOKit, the menu bar, login items and preview rendering.
+- `./test.sh` runs synthetic battery, limit, load and Keep Awake timer checks, builds the app, checks both architectures and exercises preview rendering. Run it in a logged-in macOS session.
+- `Sources/Battery.swift` decodes battery readings and tracks charge limits. `Sources/Load.swift` reads CPU and GPU load. `Sources/Sleep.swift` reads the system sleep setting and builds the Keep Awake commands. `Sources/main.swift` handles IOKit, the menu bar, login items and preview rendering.
 
 Generate the light and dark examples with a fixed 80% target. Omit `--samples` to include a live reading.
 

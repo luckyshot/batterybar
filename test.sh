@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 mkdir -p build
-swiftc Sources/Battery.swift Sources/Load.swift Tests/main.swift -o build/tests
+swiftc Sources/Battery.swift Sources/Load.swift Sources/Sleep.swift Tests/main.swift -o build/tests
 build/tests
 
 ./build.sh

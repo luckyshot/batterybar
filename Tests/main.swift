@@ -58,3 +58,51 @@ assert([0, 7, 8, 25, 45, 65, 85, 100].map { LoadMonitor.level($0, previous: 0) }
 assert(LoadMonitor.level(22, previous: 2) == 2 && LoadMonitor.level(20, previous: 2) == 1)
 assert(LoadMonitor.level(0, previous: 5) == 0)
 print("Battery and load checks passed")
+
+// Keep Awake timer: the real scripts run through AppleScript as the app does, with stand-ins for pmset and ioreg.
+assert(Sleep.minutes(from: " 45 ") == 45 && Sleep.minutes(from: "1440") == 1440)
+assert(["0", "-5", "1441", "1.5", "", "abc"].allSatisfy { Sleep.minutes(from: $0) == nil })
+let dir = FileManager.default.temporaryDirectory.appendingPathComponent("batterybar-\(UUID().uuidString)")
+try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+func stub(_ name: String, _ body: String) throws -> String {
+    let url = dir.appendingPathComponent(name)
+    try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    return url.path
+}
+func run(_ script: String) -> Bool {
+    let escaped = script.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    var error: NSDictionary?
+    NSAppleScript(source: "do shell script \"\(escaped)\"")?.executeAndReturnError(&error)
+    return error == nil
+}
+func timerCase(_ name: String, lid: String, causesSleep: String) throws -> (file: String, on: (Double?) -> String, off: String, log: () -> [String]) {
+    let log = dir.appendingPathComponent("\(name).log").path, file = dir.appendingPathComponent("\(name).timer").path
+    let pmset = try stub("\(name)-pmset", "echo \"$*\" >> \(log)")
+    let ioreg = try stub("\(name)-ioreg", "echo '  \"AppleClamshellState\" = \(lid)'; echo '  \"AppleClamshellCausesSleep\" = \(causesSleep)'")
+    return (file, { Sleep.onScript(until: $0.map { Date().addingTimeInterval($0) }, file: file, pmset: pmset, ioreg: ioreg, poll: 1) },
+            Sleep.offScript(file: file, pmset: pmset),
+            { ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) })
+}
+let on = "-a disablesleep 1", off = "-a disablesleep 0"
+let shut = try timerCase("shut", lid: "Yes", causesSleep: "Yes")
+let open = try timerCase("open", lid: "No", causesSleep: "No")
+let display = try timerCase("display", lid: "Yes", causesSleep: "No")
+let replaced = try timerCase("replaced", lid: "No", causesSleep: "No")
+let cancelled = try timerCase("cancelled", lid: "No", causesSleep: "No")
+let forever = try timerCase("forever", lid: "No", causesSleep: "No")
+let started = Date()
+for c in [shut, open, display, replaced, cancelled, forever] { assert(run(c.on(3))) }
+assert(run(replaced.on(600)) && run(cancelled.off) && run(forever.on(nil)))
+assert(Date().timeIntervalSince(started) < 3, "Starting a timer must not wait for it")
+assert(Sleep.deadline(file: shut.file) != nil && Sleep.deadline(file: forever.file) == nil)
+Thread.sleep(forTimeInterval: 9)
+assert(shut.log() == [on, off, "sleepnow"], "\(shut.log())")
+assert(open.log() == [on, off] && display.log() == [on, off])
+assert(replaced.log() == [on, on] && Sleep.deadline(file: replaced.file)!.timeIntervalSinceNow > 500)
+assert(cancelled.log() == [on, off] && forever.log() == [on, on])
+assert(Sleep.deadline(file: shut.file) == nil)
+assert(run(replaced.off))
+Thread.sleep(forTimeInterval: 2)   // let the last timer notice before its folder goes
+try FileManager.default.removeItem(at: dir)
+print("Keep Awake timer checks passed")

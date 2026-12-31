@@ -345,16 +345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         load.target = self
         load.state = Self.showLoad ? .on : .off
         menu.addItem(load)
-        let awake = menu.addItem(withTitle: "Keep Awake with Lid Closed",
-                                 action: #selector(toggleSleep(_:)), keyEquivalent: "")
-        awake.target = self
-        if let disabled = Sleep.isDisabled() {
-            awake.state = disabled ? .on : .off
-        } else {
-            awake.title += " (Unavailable)"
-            awake.action = nil
-            awake.isEnabled = false
-        }
+        menu.addItem(awakeItem())
         let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         let status = SMAppService.mainApp.status
@@ -379,23 +370,94 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyLoadSetting()
     }
 
-    @objc private func toggleSleep(_ sender: NSMenuItem) {
-        let enable = sender.state == .off
+    /// Submenu tags: minutes, or one of these.
+    private enum Awake { static let off = 0, forever = -1, custom = -2 }
+
+    static var customMinutes: Int {
+        get { UserDefaults.standard.object(forKey: "awakeMinutes") as? Int ?? 45 }
+        set { UserDefaults.standard.set(newValue, forKey: "awakeMinutes") }
+    }
+
+    private func awakeItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Keep Awake with Lid Closed", action: nil, keyEquivalent: "")
+        guard let disabled = Sleep.isDisabled() else {
+            item.title += " (Unavailable)"
+            item.isEnabled = false
+            return item
+        }
+        item.state = disabled ? .on : .off
+        let submenu = NSMenu()
+        let end = disabled ? Sleep.deadline() : nil
+        if let end {
+            let left = max(1, Int((end.timeIntervalSinceNow / 60).rounded(.up)))
+            item.title += " (\(BarView.fmt(left)) left)"
+            let time = DateFormatter.localizedString(from: end, dateStyle: .none, timeStyle: .short)
+            submenu.addItem(withTitle: "On until \(time)", action: nil, keyEquivalent: "").isEnabled = false
+            submenu.addItem(.separator())
+        }
+        func add(_ title: String, _ tag: Int, on: Bool = false) {
+            let i = submenu.addItem(withTitle: title, action: #selector(setAwake(_:)), keyEquivalent: "")
+            i.target = self
+            i.tag = tag
+            i.state = on ? .on : .off
+        }
+        add("Off", Awake.off, on: !disabled)
+        submenu.addItem(.separator())
+        for m in [15, 30, 60, 120, 240, 480] {
+            add(m < 60 ? "\(m) Minutes" : m == 60 ? "1 Hour" : "\(m / 60) Hours", m)
+        }
+        add("Custom…", Awake.custom)
+        submenu.addItem(.separator())
+        add("Until Turned Off", Awake.forever, on: disabled && end == nil)
+        item.submenu = submenu
+        return item
+    }
+
+    @objc private func setAwake(_ sender: NSMenuItem) {
+        let enable = sender.tag != Awake.off
+        if !enable && Sleep.isDisabled() == false { return }
         NSApp.activate(ignoringOtherApps: true) // Menu bar apps otherwise open alerts behind other windows
+        var minutes = sender.tag > 0 ? sender.tag : nil
         if enable {
             let warning = NSAlert()
             warning.messageText = "Keep this Mac awake with the lid closed?"
-            warning.informativeText = "This disables sleep system-wide, even on battery and after BatteryBar quits. It can drain the battery and cause heat buildup. Keep your Mac on a ventilated surface and turn this off before putting it in a bag. Administrator approval may be needed for both changes."
+            warning.informativeText = (sender.tag == Awake.forever
+                ? "This disables sleep system-wide until you turn it off, even on battery and after BatteryBar quits."
+                : "This disables sleep system-wide, even on battery and after BatteryBar quits. Normal sleep returns when the time is up. If you restart the Mac before then, turn it off in the menu.")
+                + " It can drain the battery and cause heat buildup. Keep your Mac on a ventilated surface and turn this off before putting it in a bag."
             warning.addButton(withTitle: "Keep Awake")
             warning.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-            guard warning.runModal() == .alertFirstButtonReturn else { return }
+            var field: NSTextField?
+            if sender.tag == Awake.custom {
+                let input = NSTextField(string: "\(Self.customMinutes)")
+                input.frame.size = NSSize(width: 60, height: 24)
+                input.setAccessibilityLabel("Minutes")
+                let row = NSStackView(views: [input, NSTextField(labelWithString: "minutes (1 to 1440)")])
+                input.widthAnchor.constraint(equalToConstant: 60).isActive = true
+                row.frame.size = NSSize(width: 220, height: 24)
+                warning.accessoryView = row
+                warning.window.initialFirstResponder = input
+                field = input
+            }
+            while true {
+                guard warning.runModal() == .alertFirstButtonReturn else { return }
+                guard let field else { break }
+                if let value = Sleep.minutes(from: field.stringValue) {
+                    minutes = value
+                    Self.customMinutes = value
+                    break
+                }
+                NSSound.beep()
+            }
         }
-        let source = #"do shell script "/usr/bin/pmset -a disablesleep \#(enable ? 1 : 0)" with administrator privileges"#
+        let end = minutes.map { Date().addingTimeInterval(Double($0) * 60) }
+        let script = (enable ? Sleep.onScript(until: end) : Sleep.offScript())
+            .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         var error: NSDictionary?
-        NSAppleScript(source: source)?.executeAndReturnError(&error)
+        NSAppleScript(source: "do shell script \"\(script)\" with administrator privileges")?.executeAndReturnError(&error)
         refresh()
         if error?[NSAppleScript.errorNumber] as? Int == -128 { return }
-        guard Sleep.isDisabled() != enable else { return }
+        guard error != nil || Sleep.isDisabled() != enable else { return }
         let alert = NSAlert()
         alert.messageText = "Couldn’t confirm the sleep setting"
         alert.informativeText = error?[NSAppleScript.errorMessage] as? String
