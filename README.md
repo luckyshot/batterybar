@@ -130,7 +130,7 @@ This disables sleep for the whole Mac, on battery and on AC. macOS may ask for a
 ## For developers
 
 - `./build.sh` builds a Universal, ad-hoc signed app into `build/`.
-- Run `./test.sh && ./package.sh` to verify the app and create a ZIP and SHA-256 checksum. Pushing a version tag matching `Info.plist` (for example `v0.4.0`) publishes these files to GitHub Releases. Update `RELEASE_NOTES.md` before tagging.
+- Run `./test.sh && ./package.sh` to verify the app and create a ZIP and SHA-256 checksum. Pushing a version tag matching `Info.plist` (for example `v0.5.0`) publishes these files to GitHub Releases. Update `RELEASE_NOTES.md` before tagging.
 - `./test.sh` runs synthetic battery, limit, load and Keep Awake timer checks, builds the app, checks both architectures and exercises preview rendering. Run it in a logged-in macOS session.
 - `Sources/Battery.swift` decodes battery readings and tracks charge limits. `Sources/Load.swift` reads CPU and GPU load. `Sources/Sleep.swift` reads the system sleep setting and builds the Keep Awake commands. `Sources/main.swift` handles IOKit, the menu bar, login items and preview rendering.
 
