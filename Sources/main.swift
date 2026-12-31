@@ -47,16 +47,18 @@ final class BarView: NSView {
     }
     private var icon: Icon?
     private var load: Load?
+    private var awake = false
 
-    func update(_ state: BatteryState?, load newLoad: Load?) {
+    func update(_ state: BatteryState?, load newLoad: Load?, awake newAwake: Bool) {
         let next = state.map { s in
             Icon(percent: s.percent, limit: s.limit, full: s.atLimit || s.percent == 100,
                  lowPower: s.lowPower, watts: s.charging ? Int(s.watts.rounded()) : nil,
                  time: s.plugged && !s.charging ? (s.atLimit ? "Full" : "On hold") : s.minutes.map(Self.fmt) ?? "–:––")
         }
-        guard next != icon || newLoad != load else { return }
+        guard next != icon || newLoad != load || newAwake != awake else { return }
         icon = next
         load = newLoad
+        awake = newAwake
         needsDisplay = true
     }
 
@@ -97,7 +99,6 @@ final class BarView: NSView {
         outline.close()
         outline.fill()
 
-        // Use the charged portion's color for the outline as well.
         let fillColor: NSColor
         if (icon?.percent ?? 100) <= 20 {
             fillColor = NSColor.systemRed.withAlphaComponent(dark ? 0.6 : 0.5)
@@ -105,10 +106,23 @@ final class BarView: NSView {
             fillColor = NSColor(white: dark ? 1 : 0, alpha: dark ? 0.24 : 0.12)
         }
         let px = 1 / max(window?.backingScaleFactor ?? 2, 1)
+        // Fill (battery level)
+        if let s = icon {
+            NSGraphicsContext.saveGraphicsState()
+            outline.addClip()
+            fillColor.setFill()
+            // Reaching the charge limit counts as full while plugged in: body and tip draw completely filled
+            let level = min(1, CGFloat(s.percent) / CGFloat(s.limit))
+            let fillWidth = s.full ? rect.width + capW : rect.width * level
+            NSRect(x: rect.minX, y: rect.minY, width: fillWidth, height: rect.height).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        // The outline matches the fill, or is a thicker cyan while sleep is disabled. The clip hides its outer half.
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
-        outline.lineWidth = 2 * px
-        fillColor.setStroke()
+        outline.lineWidth = awake ? 3 : 2 * px
+        (awake ? NSColor.systemCyan : fillColor).setStroke()
         outline.stroke()
         NSGraphicsContext.restoreGraphicsState()
 
@@ -117,16 +131,6 @@ final class BarView: NSView {
             draw("–", at: NSPoint(x: rect.minX + 6, y: rect.midY - 6), font: .systemFont(ofSize: 10.5, weight: .semibold), color: text)
             return
         }
-
-        // Fill (battery level)
-        NSGraphicsContext.saveGraphicsState()
-        outline.addClip()
-        fillColor.setFill()
-        // Reaching the charge limit counts as full while plugged in: body and tip draw completely filled
-        let level = min(1, CGFloat(s.percent) / CGFloat(s.limit))
-        let fillWidth = s.full ? rect.width + capW : rect.width * level
-        NSRect(x: rect.minX, y: rect.minY, width: fillWidth, height: rect.height).fill()
-        NSGraphicsContext.restoreGraphicsState()
 
         // Two lines centred as a block on their cap heights (not line boxes, which carry extra padding)
         let topFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
@@ -263,27 +267,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func refresh() -> BatteryState? {
         loadMonitor?.update(now: ProcessInfo.processInfo.systemUptime)
         let load = loadMonitor.map { BarView.Load(cpu: $0.cpuLevel, gpu: $0.gpu == nil ? nil : $0.gpuLevel) }
+        let awake = Sleep.isDisabled() == true
+        let extras = loadText + (awake ? ["Keep Awake on"] : [])
         guard let reading = Battery.read() else {
             monitor = BatteryMonitor(detectedLimit: Self.detectedLimit)
-            view.update(nil, load: load)
-            item.button?.setAccessibilityLabel((["Battery unavailable"] + loadText).joined(separator: ", "))
+            view.update(nil, load: load, awake: awake)
+            item.button?.setAccessibilityLabel((["Battery unavailable"] + extras).joined(separator: ", "))
             return nil
         }
         let oldLimit = monitor.detectedLimit
         let s = monitor.update(reading, setting: Self.limitSetting, now: ProcessInfo.processInfo.systemUptime)
         if oldLimit != monitor.detectedLimit { Self.detectedLimit = monitor.detectedLimit }
-        view.update(s, load: load)
-        item.button?.setAccessibilityLabel(accessibilityText(s))
+        view.update(s, load: load, awake: awake)
+        item.button?.setAccessibilityLabel((accessibilityText(s) + extras).joined(separator: ", "))
         return s
     }
 
-    private func accessibilityText(_ s: BatteryState) -> String {
+    private func accessibilityText(_ s: BatteryState) -> [String] {
         var parts = ["Battery \(s.percent)%"]
         if s.charging { parts.append("charging at \(Int(s.watts.rounded())) watts") }
         if s.plugged && !s.charging { parts.append(s.atLimit ? "Full" : "On hold") }
         if let m = s.minutes { parts.append("\(BarView.fmt(m)) \(s.charging ? "to " + s.target : "remaining")") }
         if s.lowPower { parts.append("Low Power Mode on") }
-        return (parts + loadText).joined(separator: ", ")
+        return parts
     }
 
     private var loadText: [String] {
@@ -387,6 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let source = #"do shell script "/usr/bin/pmset -a disablesleep \#(enable ? 1 : 0)" with administrator privileges"#
         var error: NSDictionary?
         NSAppleScript(source: source)?.executeAndReturnError(&error)
+        refresh()
         if error?[NSAppleScript.errorNumber] as? Int == -128 { return }
         guard Sleep.isDisabled() != enable else { return }
         let alert = NSAlert()
@@ -426,6 +433,7 @@ func renderPreview(to path: String) throws {
         st(63, plugged: false, charging: false, w: 7.2, m: 252, low: true),
         st(63, plugged: false, charging: false, w: 7.2, m: nil, low: false),
         st(14, plugged: false, charging: false, w: 6, m: 48, low: true),
+        st(63, plugged: false, charging: false, w: 7.2, m: 252, low: false),
     ]
     if !CommandLine.arguments.contains("--samples"), let live = Battery.read() {
         var monitor = BatteryMonitor(detectedLimit: AppDelegate.detectedLimit)
@@ -447,7 +455,7 @@ func renderPreview(to path: String) throws {
         for (row, s) in states.enumerated() {
             let v = BarView(frame: NSRect(x: 0, y: 0, width: cellW, height: cellH))
             v.appearance = NSAppearance(named: name)
-            v.update(s, load: loads[row % loads.count])
+            v.update(s, load: loads[row % loads.count], awake: row == states.count - 1)   // last row: Keep Awake
             let y = size.height - CGFloat(row + 1) * (cellH + pad)
             NSGraphicsContext.current?.saveGraphicsState()
             let t = NSAffineTransform(); t.translateX(by: x, yBy: y); t.concat()
